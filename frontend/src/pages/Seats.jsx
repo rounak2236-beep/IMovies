@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import api, { errMsg, when } from '../api';
 import { Page, Toast } from '../components/ui.jsx';
+import TicketQR from '../components/TicketQR.jsx';
 
 export default function Seats() {
   const { showId } = useParams(), nav = useNavigate();
@@ -37,7 +38,7 @@ export default function Seats() {
                 return (
                   <motion.button key={id} disabled={taken} aria-label={`Seat ${id}${taken ? ', booked' : ''}`} aria-pressed={on}
                     className={'seat' + (taken ? ' taken' : '') + (on ? ' on' : '') + (c + 1 === Math.floor(cols / 2) ? ' aisle' : '')}
-                    initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: on ? 1.15 : 1 }} transition={{ delay: (r + c) * 0.018, type: 'spring', stiffness: 300, damping: 18 }}
+                    initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: on ? 1.15 : 1 }} transition={{ delay: (r + c) * 0.015, type: 'spring', stiffness: 300, damping: 18 }}
                     whileHover={taken ? {} : { y: -3 }} whileTap={taken ? {} : { scale: 0.85 }} onClick={() => toggle(id)} />
                 );
               })}
@@ -51,7 +52,14 @@ export default function Seats() {
           <b>{sel.length ? sel.sort().join(', ') : 'No seats chosen yet'}</b>
           <motion.div key={sel.length} className="total" initial={{ scale: 1.25 }} animate={{ scale: 1 }}>₹{sel.length * show.price}</motion.div>
         </div>
-        <div className="chips">{['UPI', 'Card', 'Wallet'].map((m) => <button key={m} className={'chip' + (m === method ? ' on' : '')} onClick={() => setMethod(m)}><span>{m}</span></button>)}</div>
+        <div className="chips">
+          {['UPI', 'Card', 'Wallet'].map((m) => (
+            <button key={m} className={'chip' + (m === method ? ' on' : '')} onClick={() => setMethod(m)}>
+              {m === method && <motion.span layoutId="pay-method" className="chip-bg" />}
+              <span>{m}</span>
+            </button>
+          ))}
+        </div>
         <label className="test"><input type="checkbox" checked={fail} onChange={(e) => setFail(e.target.checked)} /> Test a declined payment</label>
         <button className="btn" disabled={!sel.length || busy} onClick={pay}>{busy ? <span className="spin" /> : `Pay ₹${sel.length * show.price}`}</button>
       </div>
@@ -59,11 +67,17 @@ export default function Seats() {
       <AnimatePresence>
         {done && (
           <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-            <motion.div className="success" initial={{ scale: 0.7, rotate: -4 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', damping: 12 }}>
-              <svg viewBox="0 0 52 52" width="84"><motion.circle cx="26" cy="26" r="23" fill="none" stroke="#7fe3d8" strokeWidth="3" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.6 }} />
-                <motion.path d="M15 27l8 8 14-16" fill="none" stroke="#7fe3d8" strokeWidth="4" strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 0.5, duration: 0.4 }} /></svg>
-              <h2>You're in.</h2>
-              <p>Seats {done.seats.join(', ')} are yours for {show.movie.title}.<br />Payment ID {done.paymentId}</p>
+            <motion.div className="success" initial={{ scale: 0.82 }} animate={{ scale: 1 }} transition={{ type: 'spring', damping: 14 }}>
+              <svg viewBox="0 0 52 52" width="64"><motion.circle cx="26" cy="26" r="23" fill="none" stroke="#0f4c5a" strokeWidth="3" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.5 }} />
+                <motion.path d="M15 27l8 8 14-16" fill="none" stroke="#0f4c5a" strokeWidth="4" strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ delay: 0.4, duration: 0.35 }} /></svg>
+              <h2>You&apos;re in.</h2>
+              <p>Seats <b>{done.seats.join(', ')}</b> are yours for <b>{show.movie.title}</b>.<br />Payment ID {done.paymentId}</p>
+              {done.qrPayload && (
+                <>
+                  <TicketQR value={done.qrPayload} size={142} label="Your entry QR code" />
+                  <span className="t-code">{done.ticketCode}</span>
+                </>
+              )}
               <button className="btn" onClick={() => nav('/bookings')}>See my tickets</button>
             </motion.div>
           </motion.div>

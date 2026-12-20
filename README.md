@@ -6,7 +6,8 @@ A full-stack movie ticket booking platform built with **React + Vite + Framer Mo
 
 - **Browse & Search:** 18+ trending & featured films with live search, genre filters, 3D tilt poster cards, animated curtain reveal, featured spotlight hero, and perforated filmstrip marquee.
 - **Delhi & Noida Theatres + Google Maps:** 12 cinema venues across **Delhi** and **Noida** with full street addresses, city/area filters, upcoming showtimes, interactive embedded **Google Maps**, and direct directions links (dedicated `/theatres` page and inline map toggle on every movie's showtimes).
-- **Real-Time Seat Booking:** Interactive hall seat map with **atomic MongoDB seat locking** to prevent double bookings, payment simulation with rollback on failure, digital ticket stubs, and cancellation up to 2 hours before showtime.
+- **Real-Time Seat Booking & QR Tickets:** Interactive hall seat map with **atomic MongoDB seat locking** to prevent double bookings, payment simulation with rollback on failure, digital ticket stubs with **signed HMAC-SHA256 QR codes** (`IMV-XXXX-XXXX`), copyable QR payload, and cancellation up to 2 hours before showtime (blocked after gate check-in).
+- **QR Ticket Verification (Gate Check-In):** Admins can verify tickets via the **Verify ticket** tab in `/admin` by scanning with the live camera (`BarcodeDetector`), pasting the QR payload, or typing the ticket code. Tampered signatures, cancelled bookings, and duplicate check-ins are automatically blocked with atomic database updates.
 - **Accounts, Watchlist & Reviews:** JWT authentication with `bcrypt` password hashing, favorites/watchlist toggle, and star ratings with written reviews.
 - **Admin Dashboard (`/admin`):** Role-protected management panel for overview stats, revenue-by-movie breakdown, CSV report exports, CRUD for movies/theatres (with address & lat/lng)/shows (with live occupancy bars), booking management & seat-releasing cancellation, user role management, and review moderation.
 
@@ -65,6 +66,7 @@ npm run dev               # http://localhost:5173
 | `GET/POST/PUT/DELETE /api/admin/theatres` | admin | Theatre CRUD with address & map coords |
 | `GET/POST/PUT/DELETE /api/admin/shows` | admin | Show CRUD & seat occupancy |
 | `GET /api/admin/bookings`; `PATCH /:id/cancel` | admin | View all bookings & cancel with seat release |
+| `POST /api/admin/verify` | admin | Verify signed QR payload / ticket code & atomic gate check-in |
 | `GET /api/admin/users`; `PATCH /:id/role` | admin | View users & manage roles |
 | `GET/DELETE /api/admin/reviews` | admin | Review moderation |
 

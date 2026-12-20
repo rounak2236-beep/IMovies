@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import api, { errMsg, when } from '../api';
 import { useAuth } from '../AuthContext.jsx';
 import { mapsOpenUrl, Page, Toast } from '../components/ui.jsx';
+import TicketQR from '../components/TicketQR.jsx';
 
 const TABS = [
   ['overview', 'Overview'],
+  ['verify', 'Verify ticket'],
   ['movies', 'Movies'],
   ['theatres', 'Theatres'],
   ['shows', 'Shows'],
@@ -65,6 +67,92 @@ export default function Admin() {
   const [showMovieFilter, setShowMovieFilter] = useState('');
 
   const [bookingFilter, setBookingFilter] = useState('all');
+
+  const [verifyInput, setVerifyInput] = useState('');
+  const [verifyResult, setVerifyResult] = useState(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [camActive, setCamActive] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanTimerRef = useRef(null);
+
+  const stopCamera = useCallback(() => {
+    if (scanTimerRef.current) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+    setCamActive(false);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'verify') stopCamera();
+    return () => stopCamera();
+  }, [tab, stopCamera]);
+
+  const runVerify = useCallback(async (rawCode, checkIn = false) => {
+    const code = String(rawCode ?? verifyInput).trim();
+    if (!code) {
+      notify('Enter a ticket code or scan a QR payload.', false);
+      return;
+    }
+    setVerifyBusy(true);
+    try {
+      const r = await api.post('/admin/verify', { code, checkIn });
+      setVerifyResult(r.data);
+      if (checkIn && r.data.state === 'checked_in') {
+        notify('Ticket verified and checked in!', true);
+        await loadAll();
+      }
+    } catch (x) {
+      const data = x.response?.data;
+      if (data?.state) {
+        setVerifyResult(data);
+      } else {
+        setVerifyResult({ state: 'invalid', message: errMsg(x) });
+      }
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [verifyInput]);
+
+  const startCamera = async () => {
+    if (!('BarcodeDetector' in window)) {
+      notify('Live camera QR scanning is supported in Chrome/Edge. Paste the QR code or type IMV-XXXX-XXXX instead.', false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      streamRef.current = stream;
+      setCamActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      }, 60);
+      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      scanTimerRef.current = window.setInterval(async () => {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2) return;
+        try {
+          const codes = await detector.detect(video);
+          if (codes.length && codes[0].rawValue) {
+            const val = codes[0].rawValue;
+            setVerifyInput(val);
+            stopCamera();
+            runVerify(val, false);
+          }
+        } catch {}
+      }, 450);
+    } catch {
+      notify('Camera access was blocked or unavailable. Paste the QR code or type the ticket code.', false);
+      stopCamera();
+    }
+  };
 
   const notify = (text, ok = false) => {
     setMsgOk(ok);
@@ -388,6 +476,10 @@ export default function Admin() {
               <div className="stat-val">{stats.tickets}</div>
             </div>
             <div className="stat-card">
+              <div className="stat-label">Checked in (QR)</div>
+              <div className="stat-val">{stats.verifiedBookings || 0}</div>
+            </div>
+            <div className="stat-card">
               <div className="stat-label">Cancelled</div>
               <div className="stat-val">{stats.cancelledBookings}</div>
             </div>
@@ -444,6 +536,136 @@ export default function Admin() {
             )}
           </section>
         </>
+      )}
+
+      {tab === 'verify' && (
+        <section className="admin-panel">
+          <div className="admin-head">
+            <div>
+              <h2>QR Ticket Verification</h2>
+              <p className="meta" style={{ margin: '2px 0 0' }}>
+                Scan a guest&apos;s QR code with your camera, paste the signed payload, or enter the code (e.g. <code>IMV-XXXX-XXXX</code>).
+              </p>
+            </div>
+            <button
+              type="button"
+              className={'btn sm ' + (camActive ? 'danger' : 'teal')}
+              onClick={camActive ? stopCamera : startCamera}
+            >
+              {camActive ? 'Stop camera' : 'Scan QR with camera'}
+            </button>
+          </div>
+
+          {camActive && (
+            <div className="scanner-wrap">
+              <video ref={videoRef} className="scanner-video" muted playsInline />
+              <div className="scanner-frame" aria-hidden="true" />
+              <p className="meta" style={{ textAlign: 'center', marginTop: 8 }}>Point your camera at the IMovies ticket QR code…</p>
+            </div>
+          )}
+
+          <form
+            className="verify-bar"
+            onSubmit={(e) => { e.preventDefault(); runVerify(verifyInput, false); }}
+          >
+            <input
+              className="search"
+              style={{ maxWidth: 'none', flex: 1 }}
+              placeholder="Paste QR code (IMOVIES:IMV-XXXX-XXXX:SIG) or type ticket code..."
+              value={verifyInput}
+              onChange={(e) => setVerifyInput(e.target.value)}
+            />
+            <button className="btn sm outline" type="submit" disabled={verifyBusy}>
+              {verifyBusy ? 'Checking…' : 'Check ticket'}
+            </button>
+            <button
+              className="btn sm"
+              type="button"
+              disabled={verifyBusy || !verifyInput.trim()}
+              onClick={() => runVerify(verifyInput, true)}
+            >
+              Verify & check in
+            </button>
+            {verifyResult && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => { setVerifyInput(''); setVerifyResult(null); }}
+              >
+                Clear
+              </button>
+            )}
+          </form>
+
+          {verifyResult && (() => {
+            const st = verifyResult.state;
+            const tone =
+              st === 'valid' || st === 'checked_in' ? 'ok'
+                : st === 'already_verified' ? 'warn'
+                : 'bad';
+            const heading =
+              st === 'checked_in' ? '✓ Ticket Verified & Checked In'
+                : st === 'valid' ? '✓ Valid Ticket — Ready for Entry'
+                : st === 'already_verified' ? '⚠ Already Checked In'
+                : st === 'cancelled' ? '✕ Ticket Cancelled'
+                : st === 'tampered' ? '✕ Forged / Tampered QR Code'
+                : '✕ Invalid Ticket';
+            const b = verifyResult.booking;
+            return (
+              <motion.div
+                key={`${st}-${b?._id || 'none'}`}
+                className={`verify-card ${tone}`}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+              >
+                <div className="verify-card-body">
+                  <h3>{heading}</h3>
+                  <p className="meta" style={{ margin: '4px 0 14px' }}>{verifyResult.message}</p>
+
+                  {b && (
+                    <div className="verify-grid">
+                      <div><span>Movie</span><b>{b.show?.movie?.title || '—'}</b></div>
+                      <div><span>Seats</span><b className="gold">{(b.seats || []).join(', ')}</b></div>
+                      <div><span>Theatre</span><b>{b.show?.theatre?.name || '—'}{b.show?.theatre?.city ? ` (${b.show.theatre.city})` : ''}</b></div>
+                      <div><span>Showtime</span><b>{b.show?.startTime ? when(b.show.startTime) : '—'}</b></div>
+                      <div><span>Guest</span><b>{b.user?.name || '—'} ({b.user?.email || '—'})</b></div>
+                      <div><span>Ticket code</span><b>{b.ticketCode}</b></div>
+                      <div><span>Payment</span><b>₹{b.amount} · {b.paymentId}</b></div>
+                      <div>
+                        <span>Gate status</span>
+                        <b>
+                          {b.verifiedAt
+                            ? `Checked in ${when(b.verifiedAt)}${b.verifiedBy?.name ? ` by ${b.verifiedBy.name}` : ''}`
+                            : b.status === 'cancelled' ? 'Cancelled' : 'Not checked in yet'}
+                        </b>
+                      </div>
+                    </div>
+                  )}
+
+                  {st === 'valid' && b && (
+                    <div style={{ marginTop: 18 }}>
+                      <button
+                        type="button"
+                        className="btn teal"
+                        disabled={verifyBusy}
+                        onClick={() => runVerify(b.qrPayload || b.ticketCode, true)}
+                      >
+                        ✓ Confirm check-in & admit guest
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {b?.qrPayload && b.status === 'confirmed' && (
+                  <div className="verify-qr-col">
+                    <TicketQR value={b.qrPayload} size={132} label={`QR for ${b.ticketCode}`} />
+                    <span className="meta" style={{ fontSize: '.78rem', margin: 0 }}>{b.ticketCode}</span>
+                  </div>
+                )}
+              </motion.div>
+            );
+          })()}
+        </section>
       )}
 
       {tab === 'movies' && (
@@ -664,24 +886,45 @@ export default function Admin() {
             <div className="table-wrap">
               <table className="admin-table">
                 <thead>
-                  <tr><th>User</th><th>Movie & theatre</th><th>Showtime</th><th>Seats</th><th>Amount</th><th>Payment</th><th>Status</th><th>Action</th></tr>
+                  <tr><th>User</th><th>Ticket & Movie</th><th>Showtime</th><th>Seats</th><th>Amount</th><th>Status</th><th>Action</th></tr>
                 </thead>
                 <tbody>
                   {filteredBookings.map((b) => (
                     <tr key={b._id}>
                       <td><b>{b.user?.name || 'Deleted user'}</b><div className="meta" style={{ margin: 0, fontSize: '.8rem' }}>{b.user?.email}</div></td>
-                      <td><b>{b.show?.movie?.title || 'Deleted movie'}</b><div className="meta" style={{ margin: 0, fontSize: '.8rem' }}>{b.show?.theatre?.name}</div></td>
+                      <td>
+                        <b>{b.show?.movie?.title || 'Deleted movie'}</b>
+                        <div className="meta" style={{ margin: 0, fontSize: '.8rem' }}>{b.show?.theatre?.name}</div>
+                        {b.ticketCode && <div className="meta" style={{ margin: '2px 0 0', fontSize: '.76rem', color: 'var(--amber)' }}>{b.ticketCode}</div>}
+                      </td>
                       <td>{b.show?.startTime ? when(b.show.startTime) : '—'}</td>
                       <td>{(b.seats || []).join(', ')}</td>
-                      <td className="gold"><b>₹{b.amount}</b></td>
-                      <td style={{ fontSize: '.8rem', color: 'var(--muted)' }}>{b.paymentId || '—'}</td>
-                      <td><span className={'pill ' + (b.status === 'confirmed' ? 'ok' : 'bad')}>{b.status}</span></td>
+                      <td className="gold"><b>₹{b.amount}</b><div className="meta" style={{ margin: 0, fontSize: '.74rem' }}>{b.paymentId || '—'}</div></td>
                       <td>
-                        {b.status === 'confirmed' ? (
-                          <button className="btn sm danger" onClick={() => cancelBooking(b)}>Cancel</button>
-                        ) : (
-                          <span className="meta" style={{ fontSize: '.8rem' }}>—</span>
-                        )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                          <span className={'pill ' + (b.status === 'confirmed' ? 'ok' : 'bad')}>{b.status}</span>
+                          {b.verifiedAt && <span className="pill warn">✓ Checked in</span>}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          {b.status === 'confirmed' && b.ticketCode && (
+                            <button
+                              className="btn sm teal"
+                              onClick={() => {
+                                const code = b.qrPayload || b.ticketCode;
+                                setVerifyInput(code);
+                                setTab('verify');
+                                runVerify(code, false);
+                              }}
+                            >
+                              {b.verifiedAt ? 'Inspect' : 'Verify'}
+                            </button>
+                          )}
+                          {b.status === 'confirmed' && !b.verifiedAt ? (
+                            <button className="btn sm danger" onClick={() => cancelBooking(b)}>Cancel</button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}

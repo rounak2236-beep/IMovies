@@ -3,6 +3,7 @@ const Show = require('../models/showModel'), Theatre = require('../models/theatr
 const { fetchUser } = require('../middlewares/fetchUser');
 const { charge } = require('../utils/payment');
 const { wrap, fail } = require('../utils/helpers');
+const { generateTicketCode, ensureTicketCode, attachQr } = require('../utils/ticketQr');
 
 router.post('/', fetchUser, wrap(async (req, res) => {
   const { showId, payment = {} } = req.body;
@@ -26,8 +27,15 @@ router.post('/', fetchUser, wrap(async (req, res) => {
     throw fail(402, pay.reason);
   }
   try {
-    const b = await Booking.create({ user: req.user.id, show: show._id, seats, amount, paymentId: pay.id });
-    res.status(201).json(b);
+    const b = await Booking.create({
+      user: req.user.id,
+      show: show._id,
+      seats,
+      amount,
+      paymentId: pay.id,
+      ticketCode: generateTicketCode(),
+    });
+    res.status(201).json(attachQr(b));
   } catch (e) {
     await Show.updateOne({ _id: show._id }, { $pull: { bookedSeats: { $in: seats } } });
     throw e;
@@ -35,16 +43,21 @@ router.post('/', fetchUser, wrap(async (req, res) => {
 }));
 
 router.get('/mine', fetchUser, wrap(async (req, res) => {
-  res.json(await Booking.find({ user: req.user.id }).sort('-createdAt').populate({ path: 'show', populate: ['movie', 'theatre'] }));
+  const list = await Booking.find({ user: req.user.id })
+    .sort('-createdAt')
+    .populate({ path: 'show', populate: ['movie', 'theatre'] });
+  for (const b of list) await ensureTicketCode(b);
+  res.json(list.map(attachQr));
 }));
 
 router.patch('/:id/cancel', fetchUser, wrap(async (req, res) => {
   const b = await Booking.findOne({ _id: req.params.id, user: req.user.id }).populate('show');
   if (!b) throw fail(404, 'Booking not found');
   if (b.status === 'cancelled') throw fail(400, 'Already cancelled');
+  if (b.verifiedAt) throw fail(400, 'This ticket has already been checked in at the theatre');
   if (b.show.startTime - Date.now() < 2 * 3600 * 1000) throw fail(400, 'Bookings can be cancelled up to 2 hours before the show');
   b.status = 'cancelled'; await b.save();
   await Show.updateOne({ _id: b.show._id }, { $pull: { bookedSeats: { $in: b.seats } } });
-  res.json(b);
+  res.json(attachQr(b));
 }));
 module.exports = router;
